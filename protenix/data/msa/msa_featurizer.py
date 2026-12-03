@@ -641,9 +641,10 @@ class InferenceMSAFeaturizer:
             elif "dnaSequence" in info:
                 c = info["dnaSequence"]
                 seq, count, ctype = c["sequence"], c["count"], DNA_CHAIN
-            elif "ligand" in info:
+            elif "ligand" in info or "ion" in info:
+                c = info["ligand"] if "ligand" in info else info["ion"]
                 count, ctype, seq = (
-                    info["ligand"]["count"],
+                    c["count"],
                     LIGAND_CHAIN_TYPES,
                     "X" * (atom_array.asym_id_int == curr_aid).sum(),
                 )
