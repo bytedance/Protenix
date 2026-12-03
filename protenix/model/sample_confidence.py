@@ -407,7 +407,7 @@ def calculate_clash(
     N_sample = pred_coordinate.shape[0]
     dummy_is_dna = torch.zeros_like(is_polymer)
     dummy_is_rna = torch.zeros_like(is_polymer)
-    clash_calculator = Clash(vdw_clash_threshold=threshold, compute_vdw_clash=False)
+    clash_calculator = Clash(af3_clash_threshold=threshold, compute_vdw_clash=False)
     clash_dict = clash_calculator(
         pred_coordinate,
         asym_id,

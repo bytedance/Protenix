@@ -193,7 +193,7 @@ class Clash(nn.Module):
                 N_sample, N_chains, N_chains, device=device, dtype=torch.bool
             )
             af3_clash_details = torch.zeros(
-                N_sample, N_chains, N_chains, 2, device=device, dtype=torch.bool
+                N_sample, N_chains, N_chains, 2, device=device, dtype=torch.float32
             )
         if self.compute_vdw_clash:
             has_vdw_clash_flag = torch.zeros(
