@@ -30,7 +30,9 @@ from biotite.structure.io.pdb import PDBFile
 
 from configs.configs_data import data_configs
 from protenix.data.constants import (
+    BRANCHED_CHAIN,
     DNA_STD_RESIDUES,
+    NON_POLYMER_CHAIN,
     PRO_STD_RESIDUES,
     RNA_STD_RESIDUES,
     STD_RESIDUES,
@@ -632,20 +634,216 @@ class CIFWriter:
         unresolved_block["label_seq_id"] = self.atom_array.res_id[mask]
         return pdbx.CIFCategory(unresolved_block)
 
-    def _get_entity_block(self):
+    @staticmethod
+    def _get_label_asym_id_array(atom_array: AtomArray) -> np.ndarray:
+        if "label_asym_id" in atom_array.get_annotation_categories():
+            return atom_array.label_asym_id
+        return atom_array.chain_id
+
+    @staticmethod
+    def _classify_entity_types(
+        atom_array: AtomArray, entity_poly_type: Optional[dict[str, str]]
+    ) -> dict[str, str]:
+        """Classify each label_entity_id into a PDBx/mmCIF _entity.type value.
+
+        Per the PDBx/mmCIF dictionary, ``non-polymer`` entities represent single
+        chemical components (one residue per ``label_asym_id`` instance), while
+        multi-component non-polymeric entities (e.g., oligosaccharides/glycans
+        or multi-CCD covalently linked ligands) must be typed as ``branched``,
+        and solvent molecules (``HOH``/``DOD``) as ``water``.
+        """
+        if entity_poly_type is None:
+            return {}
+        if "label_entity_id" not in atom_array.get_annotation_categories():
+            return {}
+
+        label_asym_ids = CIFWriter._get_label_asym_id_array(atom_array)
+        entity_ids = np.sort(np.unique(atom_array.label_entity_id))
+        entity_types: dict[str, str] = {}
+        water_comps = {"HOH", "DOD"}
+
+        for entity_id in entity_ids:
+            if entity_id in entity_poly_type:
+                entity_types[entity_id] = "polymer"
+                continue
+            entity_mask = atom_array.label_entity_id == entity_id
+            entity_atoms = atom_array[entity_mask]
+            if len(entity_atoms) > 0 and set(np.unique(entity_atoms.res_name)).issubset(
+                water_comps
+            ):
+                entity_types[entity_id] = "water"
+                continue
+            entity_asyms = label_asym_ids[entity_mask]
+            is_multi_component = False
+            for asym_id in np.unique(entity_asyms):
+                asym_atoms = entity_atoms[entity_asyms == asym_id]
+                res_starts = struc.get_residue_starts(
+                    asym_atoms, add_exclusive_stop=False
+                )
+                if len(res_starts) > 1:
+                    is_multi_component = True
+                    break
+            entity_types[entity_id] = (
+                BRANCHED_CHAIN if is_multi_component else NON_POLYMER_CHAIN
+            )
+        return entity_types
+
+    def _get_entity_block(self, entity_types: Optional[dict[str, str]] = None):
         if self.entity_poly_type is None:
             return {}
-        entity_ids_in_atom_array = np.sort(np.unique(self.atom_array.label_entity_id))
+        if entity_types is None:
+            entity_types = CIFWriter._classify_entity_types(
+                self.atom_array, self.entity_poly_type
+            )
         entity_block_dict = defaultdict(list)
-        for entity_id in entity_ids_in_atom_array:
-            if entity_id not in self.entity_poly_type:
-                entity_type = "non-polymer"
-            else:
-                entity_type = "polymer"
+        for entity_id, entity_type in entity_types.items():
             entity_block_dict["id"].append(entity_id)
             entity_block_dict["pdbx_description"].append(".")
             entity_block_dict["type"].append(entity_type)
+        if not entity_block_dict:
+            return {}
         return pdbx.CIFCategory(entity_block_dict)
+
+    @staticmethod
+    def get_branched_entity_blocks(
+        entity_types: dict[str, str], atom_array: AtomArray
+    ) -> dict[str, pdbx.CIFCategory]:
+        """Build PDBx/mmCIF branched entity metadata categories.
+
+        Produces ``pdbx_entity_branch``, ``pdbx_entity_branch_list``, and
+        ``pdbx_branch_scheme`` for every entity classified as ``branched``.
+        """
+        branched_ids = [
+            eid for eid, etype in entity_types.items() if etype == BRANCHED_CHAIN
+        ]
+        if not branched_ids:
+            return {}
+
+        label_asym_ids = CIFWriter._get_label_asym_id_array(atom_array)
+        entity_branch = defaultdict(list)
+        branch_list = defaultdict(list)
+        branch_scheme = defaultdict(list)
+
+        for entity_id in branched_ids:
+            entity_mask = atom_array.label_entity_id == entity_id
+            asym_ids = np.unique(label_asym_ids[entity_mask])
+            if len(asym_ids) == 0:
+                continue
+
+            entity_branch["entity_id"].append(entity_id)
+            entity_branch["type"].append("oligosaccharide")
+
+            for inst_idx, asym_id in enumerate(asym_ids):
+                asym_atoms = atom_array[entity_mask & (label_asym_ids == asym_id)]
+                res_starts = struc.get_residue_starts(
+                    asym_atoms, add_exclusive_stop=False
+                )
+                res_atoms = asym_atoms[res_starts]
+                for num, atom in enumerate(res_atoms, start=1):
+                    mon_id = str(atom.res_name)
+                    auth_asym_id = str(atom.chain_id)
+                    auth_seq_num = str(atom.res_id)
+                    if inst_idx == 0:
+                        branch_list["entity_id"].append(entity_id)
+                        branch_list["comp_id"].append(mon_id)
+                        branch_list["num"].append(str(num))
+                        branch_list["hetero"].append("n")
+                    branch_scheme["asym_id"].append(str(asym_id))
+                    branch_scheme["entity_id"].append(entity_id)
+                    branch_scheme["mon_id"].append(mon_id)
+                    branch_scheme["num"].append(str(num))
+                    branch_scheme["pdb_asym_id"].append(auth_asym_id)
+                    branch_scheme["pdb_mon_id"].append(mon_id)
+                    branch_scheme["pdb_seq_num"].append(auth_seq_num)
+                    branch_scheme["auth_asym_id"].append(auth_asym_id)
+                    branch_scheme["auth_mon_id"].append(mon_id)
+                    branch_scheme["auth_seq_num"].append(auth_seq_num)
+                    branch_scheme["hetero"].append("n")
+
+        if not entity_branch:
+            return {}
+
+        return {
+            "pdbx_entity_branch": pdbx.CIFCategory(entity_branch),
+            "pdbx_entity_branch_list": pdbx.CIFCategory(branch_list),
+            "pdbx_branch_scheme": pdbx.CIFCategory(branch_scheme),
+        }
+
+    @staticmethod
+    def _normalize_nonpolymer_label_seq_id(
+        block: pdbx.CIFBlock,
+        atom_array: AtomArray,
+        entity_types: dict[str, str],
+    ) -> None:
+        """Set ``label_seq_id`` to ``'.'`` for non-polymeric entities per PDBx/mmCIF.
+
+        Only ``polymer`` entities carry integer sequence positions in
+        ``_atom_site.label_seq_id`` (and corresponding ``_struct_conn`` partner
+        fields); ``non-polymer``, ``branched``, and ``water`` entities must use
+        ``'.'`` while retaining residue numbers in ``auth_seq_id``.
+        """
+        if not entity_types or "label_entity_id" not in atom_array.get_annotation_categories():
+            return
+        non_poly_entities = {
+            eid for eid, etype in entity_types.items() if etype != "polymer"
+        }
+        if not non_poly_entities:
+            return
+
+        atom_site = block.get("atom_site")
+        if atom_site is not None and "label_seq_id" in atom_site:
+            is_non_poly = np.isin(atom_array.label_entity_id, list(non_poly_entities))
+            if np.any(is_non_poly):
+                label_seq_id = atom_site["label_seq_id"].as_array(str).copy()
+                label_seq_id[is_non_poly] = "."
+                atom_site["label_seq_id"] = label_seq_id
+
+        struct_conn = block.get("struct_conn")
+        if struct_conn is not None:
+            label_asym_ids = CIFWriter._get_label_asym_id_array(atom_array)
+            non_poly_asyms = set(
+                label_asym_ids[
+                    np.isin(atom_array.label_entity_id, list(non_poly_entities))
+                ].tolist()
+            )
+            if non_poly_asyms:
+                # Preserve residue/chain/comp/atom author identifiers on struct_conn
+                # before setting label_seq_id to '.' for non-polymeric chains so
+                # multi-residue branched connections remain uniquely addressable.
+                label_to_auth_asym = dict(
+                    zip(label_asym_ids.tolist(), atom_array.chain_id.tolist())
+                )
+                for ptnr in ("ptnr1", "ptnr2"):
+                    asym_col = f"{ptnr}_label_asym_id"
+                    seq_col = f"{ptnr}_label_seq_id"
+                    if asym_col in struct_conn and seq_col in struct_conn:
+                        asyms = struct_conn[asym_col].as_array(str)
+                        seqs = struct_conn[seq_col].as_array(str).copy()
+                        mask = np.isin(asyms, list(non_poly_asyms))
+                        if np.any(mask):
+                            auth_seq_col = f"{ptnr}_auth_seq_id"
+                            if auth_seq_col not in struct_conn:
+                                struct_conn[auth_seq_col] = seqs.copy()
+                            auth_asym_col = f"{ptnr}_auth_asym_id"
+                            if auth_asym_col not in struct_conn:
+                                struct_conn[auth_asym_col] = np.array(
+                                    [label_to_auth_asym.get(a, a) for a in asyms],
+                                    dtype=str,
+                                )
+                            comp_col = f"{ptnr}_label_comp_id"
+                            auth_comp_col = f"{ptnr}_auth_comp_id"
+                            if comp_col in struct_conn and auth_comp_col not in struct_conn:
+                                struct_conn[auth_comp_col] = struct_conn[
+                                    comp_col
+                                ].as_array(str)
+                            atom_col = f"{ptnr}_label_atom_id"
+                            auth_atom_col = f"{ptnr}_auth_atom_id"
+                            if atom_col in struct_conn and auth_atom_col not in struct_conn:
+                                struct_conn[auth_atom_col] = struct_conn[
+                                    atom_col
+                                ].as_array(str)
+                            seqs[mask] = "."
+                            struct_conn[seq_col] = seqs
 
     @staticmethod
     def get_entity_poly_and_entity_poly_seq_block(
@@ -766,12 +964,21 @@ class CIFWriter:
         block_dict = {"entry": pdbx.CIFCategory({"id": entry_id})}
         block_dict["chem_comp"] = self._get_chem_comp_block()
 
-        if self.entity_poly_type:
-            block_dict["entity"] = self._get_entity_block()
-            block_dict.update(
-                CIFWriter.get_entity_poly_and_entity_poly_seq_block(
-                    self.entity_poly_type, self.atom_array
+        entity_types = CIFWriter._classify_entity_types(
+            self.atom_array, self.entity_poly_type
+        )
+        if entity_types:
+            entity_block = self._get_entity_block(entity_types)
+            if entity_block:
+                block_dict["entity"] = entity_block
+            if self.entity_poly_type:
+                block_dict.update(
+                    CIFWriter.get_entity_poly_and_entity_poly_seq_block(
+                        self.entity_poly_type, self.atom_array
+                    )
                 )
+            block_dict.update(
+                CIFWriter.get_branched_entity_blocks(entity_types, self.atom_array)
             )
 
         if self.atom_array_output_mask is not None:
@@ -813,6 +1020,7 @@ class CIFWriter:
 
         if "label_entity_id" in atom_array.get_annotation_categories():
             atom_site["label_entity_id"] = atom_array.label_entity_id
+        CIFWriter._normalize_nonpolymer_label_seq_id(block, atom_array, entity_types)
         cif.write(output_path)
 
     @staticmethod
@@ -850,11 +1058,22 @@ class CIFWriter:
             raise ValueError("entry_id must be provided.")
 
         block_dict = {"entry": pdbx.CIFCategory({"id": entry_id})}
-        if entity_poly_type:
-            block_dict.update(
-                CIFWriter.get_entity_poly_and_entity_poly_seq_block(
-                    atom_array=atom_array, entity_poly_type=entity_poly_type
+        entity_types = CIFWriter._classify_entity_types(atom_array, entity_poly_type)
+        if entity_types:
+            entity_block_dict = defaultdict(list)
+            for entity_id, entity_type in entity_types.items():
+                entity_block_dict["id"].append(entity_id)
+                entity_block_dict["pdbx_description"].append(".")
+                entity_block_dict["type"].append(entity_type)
+            block_dict["entity"] = pdbx.CIFCategory(entity_block_dict)
+            if entity_poly_type:
+                block_dict.update(
+                    CIFWriter.get_entity_poly_and_entity_poly_seq_block(
+                        atom_array=atom_array, entity_poly_type=entity_poly_type
+                    )
                 )
+            block_dict.update(
+                CIFWriter.get_branched_entity_blocks(entity_types, atom_array)
             )
 
         block = pdbx.CIFBlock(block_dict)
@@ -867,7 +1086,9 @@ class CIFWriter:
         if atom_site.get("occupancy") is None:
             atom_site["occupancy"] = np.ones(len(atom_array), dtype=float)
 
-        atom_site["label_entity_id"] = atom_array.label_entity_id
+        if "label_entity_id" in atom_array.get_annotation_categories():
+            atom_site["label_entity_id"] = atom_array.label_entity_id
+        CIFWriter._normalize_nonpolymer_label_seq_id(block, atom_array, entity_types)
 
         mmcif_string = cif.serialize()
         return mmcif_string
