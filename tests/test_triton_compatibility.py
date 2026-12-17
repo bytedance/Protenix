@@ -22,6 +22,8 @@ Related to GitHub issue #185 (Triton version compatibility)
 
 import os
 import unittest
+from unittest import mock
+import warnings
 
 
 class TestTritonCompatibility(unittest.TestCase):
@@ -119,6 +121,125 @@ class TestTritonCompatibility(unittest.TestCase):
 
         except ImportError:
             self.skipTest("PyTorch not installed")
+
+    def test_torch_tri_attention_fallback_matches_reference(self):
+        """Verify PyTorch TriAttention fallback matches reference forward/backward."""
+        import torch
+
+        from protenix.model.tri_attention import (
+            _TorchTriAttention,
+            _TorchTriAttentionFunction,
+        )
+
+        def ref_tri_attention(q, k, v, b1=None, b2=None):
+            attn = torch.einsum("bnshe,bnkhe->bnhsk", q.float(), k.float())
+            if b1 is not None:
+                attn = attn + b1.float()
+            if b2 is not None:
+                attn = attn + b2.float()
+            probs = torch.softmax(attn, dim=-1)
+            return torch.einsum("bnhsk,bnkhe->bnshe", probs, v.float()).to(q.dtype)
+
+        devices = ["cpu"]
+        if torch.cuda.is_available():
+            devices.append("cuda")
+
+        B, N, S, H, D = 2, 3, 17, 4, 32
+        for device in devices:
+            torch.manual_seed(0)
+            q = torch.randn((B, N, S, H, D), device=device, requires_grad=True)
+            k = torch.randn_like(q, requires_grad=True)
+            v = torch.randn_like(q, requires_grad=True)
+            b1 = torch.zeros((B, N, 1, 1, S), device=device)
+            b1[..., 12:] = -1e9
+            b1.requires_grad_(True)
+            b2 = torch.randn((B, 1, H, S, S), device=device, requires_grad=True)
+
+            # Both biases: verifies multi-head bias broadcasting and scale=1.0
+            q_r, k_r, v_r, b1_r, b2_r = (
+                t.detach().clone().requires_grad_(True) for t in (q, k, v, b1, b2)
+            )
+            out = _TorchTriAttentionFunction.apply(q, k, v, b1, b2, True)
+            ref = ref_tri_attention(q_r, k_r, v_r, b1_r, b2_r)
+            do = torch.randn_like(out)
+            out.backward(do)
+            ref.backward(do)
+
+            for name, got, exp in (
+                ("O", out, ref),
+                ("DQ", q.grad, q_r.grad),
+                ("DK", k.grad, k_r.grad),
+                ("DV", v.grad, v_r.grad),
+                ("DBias1", b1.grad, b1_r.grad),
+                ("DBias2", b2.grad, b2_r.grad),
+            ):
+                self.assertTrue(
+                    torch.allclose(got, exp, atol=1e-4, rtol=1e-4),
+                    f"{device} {name} mismatch: "
+                    f"max_err={(got - exp).abs().max().item()}",
+                )
+
+            # Partial / no bias combinations
+            q_d, k_d, v_d = q.detach(), k.detach(), v.detach()
+            b1_d, b2_d = b1.detach(), b2.detach()
+            for b1_in, b2_in in ((b1_d, None), (None, b2_d), (None, None)):
+                got = _TorchTriAttentionFunction.apply(q_d, k_d, v_d, b1_in, b2_in)
+                exp = ref_tri_attention(q_d, k_d, v_d, b1_in, b2_in)
+                self.assertTrue(torch.allclose(got, exp, atol=1e-4, rtol=1e-4))
+
+            # Module API parity with op.TriAttention(deterministic=...)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", UserWarning)
+                mod = _TorchTriAttention(deterministic=True)
+            out_mod = mod(q_d, k_d, v_d, b1_d, b2_d)
+            self.assertTrue(torch.allclose(out_mod, ref.detach(), atol=1e-4, rtol=1e-4))
+
+            # Mixed dtype: bf16 Q/K/V with fp32 biases
+            q_bf16 = q_d.to(torch.bfloat16)
+            k_bf16 = k_d.to(torch.bfloat16)
+            v_bf16 = v_d.to(torch.bfloat16)
+            out_bf16 = _TorchTriAttentionFunction.apply(
+                q_bf16, k_bf16, v_bf16, b1_d, b2_d
+            )
+            ref_bf16 = ref_tri_attention(q_bf16, k_bf16, v_bf16, b1_d, b2_d)
+            self.assertEqual(out_bf16.dtype, torch.bfloat16)
+            self.assertTrue(
+                torch.allclose(out_bf16, ref_bf16, atol=2e-2, rtol=2e-2),
+                f"{device} bf16 mismatch: "
+                f"max_err={(out_bf16 - ref_bf16).abs().max().item()}",
+            )
+
+    def test_layers_tri_attention_uses_package_fallback(self):
+        """Verify layers._tri_attention routes through protenix.model.tri_attention."""
+        import torch
+
+        import protenix.model.tri_attention as tri_attn_pkg
+        from protenix.model.tri_attention import _TorchTriAttentionFunction
+
+        try:
+            from protenix.model.triangular.layers import _attention, _tri_attention
+        except (ImportError, RuntimeError) as e:
+            self.skipTest(f"Protenix layers unavailable in this environment: {e}")
+
+        B, N, H, S, D = 1, 2, 4, 17, 32
+        torch.manual_seed(3)
+        q = torch.randn((B, N, H, S, D))
+        k = torch.randn_like(q)
+        v = torch.randn_like(q)
+        b1 = torch.zeros((B, N, 1, 1, S))
+        b1[..., 10:] = -1e9
+        b2 = torch.randn((B, 1, H, S, S))
+
+        with mock.patch.object(
+            tri_attn_pkg, "TriAttentionFunction", _TorchTriAttentionFunction
+        ):
+            out = _tri_attention(q, k, v, [b1, b2])
+
+        ref = _attention(q, k, v, [b1, b2]).transpose(-2, -3)
+        self.assertTrue(
+            torch.allclose(out, ref, atol=1e-4, rtol=1e-4),
+            f"max_err={(out - ref).abs().max().item()}",
+        )
 
 
 if __name__ == "__main__":
