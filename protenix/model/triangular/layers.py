@@ -556,7 +556,7 @@ def _tri_attention(
         biases:
             List of biases that broadcast to [*, H, Q, K]
     """
-    from protenix.model.tri_attention.op import TriAttentionFunction
+    from protenix.model.tri_attention import TriAttentionFunction
 
     def reshape_dims(x: torch.Tensor) -> torch.Tensor:
         no_batch_dims = len(x.shape[:-3])
