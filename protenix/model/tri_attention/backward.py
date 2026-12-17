@@ -40,19 +40,22 @@ def _attention_bwd_preprocess(
     TAG_N: tl.constexpr,
     BLOCK_M: tl.constexpr,
 ):
-    bn = tl.program_id(2)
-    h = tl.program_id(1)
+    bn = tl.program_id(2).to(tl.int64)
+    h = tl.program_id(1).to(tl.int64)
     s = tl.program_id(0) * BLOCK_M
-    b = bn // N
-    n = bn % N
+    N64 = tl.cast(N, tl.int64)
+    S64 = tl.cast(S, tl.int64)
+    H64 = tl.cast(H, tl.int64)
+    b = bn // N64
+    n = bn % N64
 
-    Bs = N * S * H * HEAD_DIM
-    Ns = S * H * HEAD_DIM
-    Ss = H * HEAD_DIM
+    Bs = N64 * S64 * H64 * HEAD_DIM
+    Ns = S64 * H64 * HEAD_DIM
+    Ss = H64 * HEAD_DIM
     Hs = HEAD_DIM
 
     o_offset = b * Bs + n * Ns + h * Hs
-    delta_offset = b * N * H * S + n * S * H + h
+    delta_offset = b * N64 * H64 * S64 + n * S64 * H64 + h
 
     o_ptr = tl.make_block_ptr(
         base=O + o_offset,
@@ -99,37 +102,44 @@ def _attention_bwd_dkdv(
     Bias1,
     Bias2,
     M,
+    L,
     Delta,
     DK,
     DV,
     DO,
+    DBias1_head,
     N,
     S,
     H,
     HEAD_DIM: tl.constexpr,
     TAG_N: tl.constexpr,
     deterministic: tl.constexpr,
+    COMPUTE_DBIAS1: tl.constexpr,
     BLOCK_M: tl.constexpr,
     BLOCK_N: tl.constexpr,
 ):
 
     input_dtype = Q.dtype.element_ty
 
-    bn = tl.program_id(2)
-    h = tl.program_id(1)
+    bn = tl.program_id(2).to(tl.int64)
+    h = tl.program_id(1).to(tl.int64)
     s = tl.program_id(0) * BLOCK_M
-    b = bn // N
-    n = bn % N
+    N64 = tl.cast(N, tl.int64)
+    S64 = tl.cast(S, tl.int64)
+    H64 = tl.cast(H, tl.int64)
+    b = bn // N64
+    n = bn % N64
 
-    Bs = N * S * H * HEAD_DIM
-    Ns = S * H * HEAD_DIM
-    Ss = H * HEAD_DIM
+    Bs = N64 * S64 * H64 * HEAD_DIM
+    Ns = S64 * H64 * HEAD_DIM
+    Ss = H64 * HEAD_DIM
     Hs = HEAD_DIM
 
     qkvo_offset = b * Bs + n * Ns + h * Hs
-    bias1_offset = b * N * S + n * S
-    bias2_offset = b * S * S * H + h * S * S
-    delta_m_offset = b * N * H * S + n * S * H + h
+    bias1_offset = b * N64 * S64 + n * S64
+    bias2_offset = b * S64 * S64 * H64 + h * S64 * S64
+    delta_m_offset = b * N64 * H64 * S64 + n * S64 * H64 + h
+    dbias1_offset = b * N64 * H64 * S64 + n * H64 * S64 + h * S64
 
     q_ptr = tl.make_block_ptr(
         base=Q + qkvo_offset,
@@ -212,6 +222,15 @@ def _attention_bwd_dkdv(
         order=(0, 1),
     )
 
+    l_ptr = tl.make_block_ptr(
+        base=L + delta_m_offset,
+        shape=(S, 1),
+        strides=(H, 1),
+        offsets=(0, 0),
+        block_shape=(BLOCK_N, 1),
+        order=(0, 1),
+    )
+
     delta_ptr = tl.make_block_ptr(
         base=Delta + delta_m_offset,
         shape=(S, 1),
@@ -229,7 +248,12 @@ def _attention_bwd_dkdv(
     )  # (BLOCK_M, HEAD_DIM)
     dv = tl.zeros([BLOCK_M, HEAD_DIM], dtype=tl.float32)  # (HEAD_DIM, BLOCK_M)
     dk = tl.zeros([BLOCK_M, HEAD_DIM], dtype=tl.float32)  # (BLOCK_M, HEAD_DIM)
+    if COMPUTE_DBIAS1:
+        dbias1 = tl.zeros([BLOCK_M], dtype=tl.float32)
     qk_scale = 1.4426950408889634
+    offset_k_idx = s + tl.arange(0, BLOCK_M)
+    offset_k = offset_k_idx[None, :] < S
+    offset_q = tl.arange(0, BLOCK_N)[:, None]
 
     for _ in range(tl.cdiv(S, BLOCK_N)):
         q = tl.load(
@@ -242,13 +266,17 @@ def _attention_bwd_dkdv(
             bias2_ptr, boundary_check=(0, 1), padding_option="zero"
         )  # (BLOCK_N, BLOCK_M)
         m = tl.load(m_ptr, boundary_check=(0, 1), padding_option="zero")  # (BLOCK_N, 1)
+        log2_l = tl.load(
+            l_ptr, boundary_check=(0, 1), padding_option="zero"
+        )  # (BLOCK_N, 1)
         qk = bias1.to(tl.float32) + bias2.to(tl.float32)
-        qk = (
-            tl.dot(
-                q, tl.trans(k), qk, input_precision="ieee" if deterministic else "tf32"
-            )
-        ) * qk_scale  # (BLOCK_N, BLOCK_M)
-        p = tl.math.exp2(qk - m)  # (BLOCK_N, BLOCK_M)
+        qk = tl.dot(
+            q, tl.trans(k), qk, input_precision="ieee" if deterministic else "tf32"
+        )  # (BLOCK_N, BLOCK_M)
+        valid = (offset_q < S) & offset_k & (m > float("-inf"))
+        p = tl.math.exp2(
+            tl.where(valid, (qk - m) * qk_scale - log2_l, float("-inf"))
+        )  # (BLOCK_N, BLOCK_M)
         do = tl.load(
             do_ptr, boundary_check=(0, 1), padding_option="zero"
         )  # (BLOCK_N, HEAD_DIM)
@@ -266,6 +294,8 @@ def _attention_bwd_dkdv(
             delta_ptr, boundary_check=(0, 1), padding_option="zero"
         )  # (BLOCK_N, 1)
         dqk = p * (dp - delta)  # (BLOCK_N, BLOCK_M)
+        if COMPUTE_DBIAS1:
+            dbias1 += tl.sum(dqk, axis=0)
         dk = tl.dot(
             tl.trans(dqk).to(input_dtype),
             q,
@@ -278,9 +308,17 @@ def _attention_bwd_dkdv(
         bias1_ptr = tl.advance(bias1_ptr, (BLOCK_N, 0))
         bias2_ptr = tl.advance(bias2_ptr, (BLOCK_N, 0))
         m_ptr = tl.advance(m_ptr, (BLOCK_N, 0))
+        l_ptr = tl.advance(l_ptr, (BLOCK_N, 0))
         delta_ptr = tl.advance(delta_ptr, (BLOCK_N, 0))
+        offset_q += BLOCK_N
     tl.store(dv_ptr, dv.to(input_dtype), boundary_check=(0, 1))
     tl.store(dk_ptr, dk.to(input_dtype), boundary_check=(0, 1))
+    if COMPUTE_DBIAS1:
+        tl.store(
+            DBias1_head + dbias1_offset + offset_k_idx,
+            dbias1,
+            mask=offset_k_idx < S,
+        )
 
 
 @autotune(
@@ -295,6 +333,7 @@ def _attention_bwd_dq(
     Bias1,
     Bias2,
     M,
+    L,
     Delta,
     DQ,
     DO,
@@ -310,21 +349,24 @@ def _attention_bwd_dq(
 
     input_dtype = Q.dtype.element_ty
 
-    bn = tl.program_id(2)
-    h = tl.program_id(1)
+    bn = tl.program_id(2).to(tl.int64)
+    h = tl.program_id(1).to(tl.int64)
     s = tl.program_id(0) * BLOCK_M
-    b = bn // N
-    n = bn % N
+    N64 = tl.cast(N, tl.int64)
+    S64 = tl.cast(S, tl.int64)
+    H64 = tl.cast(H, tl.int64)
+    b = bn // N64
+    n = bn % N64
 
-    Bs = N * S * H * HEAD_DIM
-    Ns = S * H * HEAD_DIM
-    Ss = H * HEAD_DIM
+    Bs = N64 * S64 * H64 * HEAD_DIM
+    Ns = S64 * H64 * HEAD_DIM
+    Ss = H64 * HEAD_DIM
     Hs = HEAD_DIM
 
     qkvo_offset = b * Bs + n * Ns + h * Hs
-    bias1_offset = b * N * S + n * S
-    bias2_offset = b * S * S * H + h * S * S
-    delta_m_offset = b * N * H * S + n * S * H + h
+    bias1_offset = b * N64 * S64 + n * S64
+    bias2_offset = b * S64 * S64 * H64 + h * S64 * S64
+    delta_m_offset = b * N64 * H64 * S64 + n * S64 * H64 + h
 
     q_ptr = tl.make_block_ptr(
         base=Q + qkvo_offset,
@@ -398,6 +440,15 @@ def _attention_bwd_dq(
         order=(0, 1),
     )
 
+    l_ptr = tl.make_block_ptr(
+        base=L + delta_m_offset,
+        shape=(S, 1),
+        strides=(H, 1),
+        offsets=(s, 0),
+        block_shape=(BLOCK_M, 1),
+        order=(0, 1),
+    )
+
     delta_ptr = tl.make_block_ptr(
         base=Delta + delta_m_offset,
         shape=(S, 1),
@@ -413,21 +464,24 @@ def _attention_bwd_dq(
         delta_ptr, boundary_check=(0, 1), padding_option="zero"
     )  # (BLOCK_M, 1)
     m = tl.load(m_ptr, boundary_check=(0, 1), padding_option="zero")  # (BLOCK_M, 1)
+    log2_l = tl.load(l_ptr, boundary_check=(0, 1), padding_option="zero")  # (BLOCK_M, 1)
     dq = tl.zeros([BLOCK_M, HEAD_DIM], dtype=tl.float32)  # (BLOCK_M, HEAD_DIM)
     qk_scale = 1.4426950408889634
+    offset_q = (s + tl.arange(0, BLOCK_M))[:, None] < S
+    offset_k = tl.arange(0, BLOCK_N)[None, :]
     for _ in range(tl.cdiv(S, BLOCK_N)):
         k = tl.load(k_ptr, boundary_check=(0, 1), padding_option="zero")
         bias1 = tl.load(bias1_ptr, boundary_check=(0, 1), padding_option="zero")
         bias2 = tl.load(bias2_ptr, boundary_check=(0, 1), padding_option="zero")
 
         qk = bias1.to(tl.float32) + bias2.to(tl.float32)
-        qk = (
-            tl.dot(
-                q, tl.trans(k), qk, input_precision="ieee" if deterministic else "tf32"
-            )
-            * qk_scale
+        qk = tl.dot(
+            q, tl.trans(k), qk, input_precision="ieee" if deterministic else "tf32"
         )  # (BLOCK_M, BLOCK_N)
-        p = tl.math.exp2(qk - m)  # (BLOCK_M, BLOCK_N)
+        valid = offset_q & (offset_k < S) & (m > float("-inf"))
+        p = tl.math.exp2(
+            tl.where(valid, (qk - m) * qk_scale - log2_l, float("-inf"))
+        )  # (BLOCK_M, BLOCK_N)
         v = tl.load(
             v_ptr, boundary_check=(0, 1), padding_option="zero"
         )  # (BLOCK_N, HEAD_DIM)
@@ -447,6 +501,7 @@ def _attention_bwd_dq(
         v_ptr = tl.advance(v_ptr, (BLOCK_N, 0))
         bias1_ptr = tl.advance(bias1_ptr, (0, BLOCK_N))
         bias2_ptr = tl.advance(bias2_ptr, (0, BLOCK_N))
+        offset_k += BLOCK_N
     tl.store(dq_ptr, dq.to(input_dtype), boundary_check=(0, 1))
 
 
@@ -462,6 +517,7 @@ def _attention_bwd_dbias2(
     Bias1,
     Bias2,
     M,
+    L,
     Delta,
     DBias2,
     DO,
@@ -479,21 +535,24 @@ def _attention_bwd_dbias2(
 
     s1 = tl.program_id(0) * BLOCK_M
     s2 = tl.program_id(1) * BLOCK_N
-    bh = tl.program_id(2)
-    b = bh // H
-    h = bh % H
+    bh = tl.program_id(2).to(tl.int64)
+    N64 = tl.cast(N, tl.int64)
+    S64 = tl.cast(S, tl.int64)
+    H64 = tl.cast(H, tl.int64)
+    b = bh // H64
+    h = bh % H64
 
-    Bs = N * S * H * HEAD_DIM
-    Ns = S * H * HEAD_DIM
-    Ss = H * HEAD_DIM
+    Bs = N64 * S64 * H64 * HEAD_DIM
+    Ns = S64 * H64 * HEAD_DIM
+    Ss = H64 * HEAD_DIM
     Hs = HEAD_DIM
 
-    bias1_offset = b * N * S
-    bias2_offset = b * S * S * H + h * S * S
+    bias1_offset = b * N64 * S64
+    bias2_offset = b * S64 * S64 * H64 + h * S64 * S64
 
     qkvo_offset = b * Bs + h * Hs
 
-    delta_m_offset = b * N * H * S + h
+    delta_m_offset = b * N64 * H64 * S64 + h
 
     bias2_ptr = tl.make_block_ptr(
         base=Bias2 + bias2_offset,
@@ -516,9 +575,13 @@ def _attention_bwd_dbias2(
     bias2 = tl.load(bias2_ptr, boundary_check=(0, 1), padding_option="zero")
     dbias2 = tl.zeros([BLOCK_M, BLOCK_N], dtype=tl.float32)  # (BLOCK_M, BLOCK_N)
     qk_scale = 1.4426950408889634
+    valid_tile = ((s1 + tl.arange(0, BLOCK_M))[:, None] < S) & (
+        (s2 + tl.arange(0, BLOCK_N))[None, :] < S
+    )
     for n in range(0, N, 1):
+        n64 = tl.cast(n, tl.int64)
         q_ptr = tl.make_block_ptr(
-            base=Q + qkvo_offset + n * Ns,
+            base=Q + qkvo_offset + n64 * Ns,
             shape=(S, HEAD_DIM),
             strides=(Ss, 1),
             offsets=(s1, 0),
@@ -527,7 +590,7 @@ def _attention_bwd_dbias2(
         )
 
         k_ptr = tl.make_block_ptr(
-            base=K + qkvo_offset + n * Ns,
+            base=K + qkvo_offset + n64 * Ns,
             shape=(S, HEAD_DIM),
             strides=(Ss, 1),
             offsets=(s2, 0),
@@ -536,7 +599,7 @@ def _attention_bwd_dbias2(
         )
 
         v_ptr = tl.make_block_ptr(
-            base=V + qkvo_offset + n * Ns,
+            base=V + qkvo_offset + n64 * Ns,
             shape=(S, HEAD_DIM),
             strides=(Ss, 1),
             offsets=(s2, 0),
@@ -545,7 +608,7 @@ def _attention_bwd_dbias2(
         )
 
         do_ptr = tl.make_block_ptr(
-            base=DO + qkvo_offset + n * Ns,
+            base=DO + qkvo_offset + n64 * Ns,
             shape=(S, HEAD_DIM),
             strides=(Ss, 1),
             offsets=(s1, 0),
@@ -554,7 +617,7 @@ def _attention_bwd_dbias2(
         )
 
         bias1_ptr = tl.make_block_ptr(
-            base=Bias1 + bias1_offset + n * S,
+            base=Bias1 + bias1_offset + n64 * S64,
             shape=(S, S),
             strides=(0, 1),
             offsets=(s1, s2),
@@ -563,7 +626,16 @@ def _attention_bwd_dbias2(
         )
 
         m_ptr = tl.make_block_ptr(
-            base=M + delta_m_offset + n * S * H,
+            base=M + delta_m_offset + n64 * S64 * H64,
+            shape=(S, 1),
+            strides=(H, 1),
+            offsets=(s1, 0),
+            block_shape=(BLOCK_M, 1),
+            order=(0, 1),
+        )
+
+        l_ptr = tl.make_block_ptr(
+            base=L + delta_m_offset + n64 * S64 * H64,
             shape=(S, 1),
             strides=(H, 1),
             offsets=(s1, 0),
@@ -572,7 +644,7 @@ def _attention_bwd_dbias2(
         )
 
         delta_ptr = tl.make_block_ptr(
-            base=Delta + delta_m_offset + n * S * H,
+            base=Delta + delta_m_offset + n64 * S64 * H64,
             shape=(S, 1),
             strides=(H, 1),
             offsets=(s1, 0),
@@ -586,19 +658,17 @@ def _attention_bwd_dbias2(
         do = tl.load(do_ptr, boundary_check=(0, 1), padding_option="zero")
         delta = tl.load(delta_ptr, boundary_check=(0, 1), padding_option="zero")
         m = tl.load(m_ptr, boundary_check=(0, 1), padding_option="zero")
+        log2_l = tl.load(l_ptr, boundary_check=(0, 1), padding_option="zero")
         bias1 = tl.load(bias1_ptr, boundary_check=(0, 1), padding_option="zero")
 
         qk = bias1.to(tl.float32) + bias2.to(tl.float32)
-        qk = (
-            tl.dot(
-                q, tl.trans(k), qk, input_precision="ieee" if deterministic else "tf32"
-            )
-            * qk_scale
+        qk = tl.dot(
+            q, tl.trans(k), qk, input_precision="ieee" if deterministic else "tf32"
         )  # (BLOCK_M, BLOCK_N)
-        p = tl.math.exp2(qk - m)  # (BLOCK_M, BLOCK_N)
-        v = tl.load(
-            v_ptr, boundary_check=(0, 1), padding_option="zero"
-        )  # (BLOCK_N, HEAD_DIM)
+        valid = valid_tile & (m > float("-inf"))
+        p = tl.math.exp2(
+            tl.where(valid, (qk - m) * qk_scale - log2_l, float("-inf"))
+        )  # (BLOCK_M, BLOCK_N)
         dp = tl.dot(
             do, tl.trans(v), input_precision="ieee" if deterministic else "tf32"
         )  # (BLOCK_M, BLOCK_N)

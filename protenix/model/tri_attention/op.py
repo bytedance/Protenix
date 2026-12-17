@@ -54,6 +54,7 @@ class TriAttentionFunction(torch.autograd.Function):
         TAG_N = get_tag(S)
         O = torch.empty_like(Q)
         M = torch.empty((B, N, S, H), device=Q.device, dtype=torch.float32)
+        L = torch.empty((B, N, S, H), device=Q.device, dtype=torch.float32)
 
         grid = lambda args: (triton.cdiv(S, args["BLOCK_M"]), H, B * N)
         _attention_fwd[grid](
@@ -64,6 +65,7 @@ class TriAttentionFunction(torch.autograd.Function):
             Bias1,
             Bias2,
             M,
+            L,
             N,
             S,
             H,
@@ -72,7 +74,7 @@ class TriAttentionFunction(torch.autograd.Function):
             deterministic=deterministic,
         )
 
-        ctx.save_for_backward(Q, K, V, Bias1, Bias2, O, M)
+        ctx.save_for_backward(Q, K, V, Bias1, Bias2, O, M, L)
         ctx.deterministic = deterministic
         return O
 
@@ -87,80 +89,110 @@ class TriAttentionFunction(torch.autograd.Function):
         Optional[torch.Tensor],
         None,
     ]:
-        Q, K, V, Bias1, Bias2, O, M = ctx.saved_tensors
+        Q, K, V, Bias1, Bias2, O, M, L = ctx.saved_tensors
         deterministic = ctx.deterministic
+        DO = DO.to(Q.dtype).contiguous()
+        needs_dq, needs_dk, needs_dv, needs_dbias1, needs_dbias2 = (
+            ctx.needs_input_grad[:5]
+        )
+        if not (needs_dq or needs_dk or needs_dv or needs_dbias1 or needs_dbias2):
+            return None, None, None, None, None, None
+
         B, N, S, H, D = Q.shape
         TAG_N = get_tag(S)
-        DQ = torch.empty_like(Q)
-        DK = torch.empty_like(K)
-        DV = torch.empty_like(V)
-        DBias1 = torch.empty_like(Bias1)
-        DBias2 = torch.empty_like(Bias2)
         Delta = torch.empty_like(M)
         grid = lambda args: (triton.cdiv(S, args["BLOCK_M"]), H, B * N)
         _attention_bwd_preprocess[grid](O, DO, Delta, N, S, H, HEAD_DIM=D, TAG_N=TAG_N)
 
-        grid = lambda args: (triton.cdiv(S, args["BLOCK_M"]), H, B * N)
-        _attention_bwd_dkdv[grid](
-            Q,
-            K,
-            V,
-            Bias1,
-            Bias2,
-            M,
-            Delta,
-            DK,
-            DV,
-            DO,
-            N,
-            S,
-            H,
-            HEAD_DIM=D,
-            TAG_N=TAG_N,
-            deterministic=deterministic,
-        )
+        DK: Optional[torch.Tensor] = None
+        DV: Optional[torch.Tensor] = None
+        DBias1: Optional[torch.Tensor] = None
+        if needs_dk or needs_dv or needs_dbias1:
+            DK = torch.empty_like(K)
+            DV = torch.empty_like(V)
+            DBias1_head = (
+                torch.empty((B, N, H, S), device=Bias1.device, dtype=torch.float32)
+                if needs_dbias1
+                else Bias1
+            )
+            grid = lambda args: (triton.cdiv(S, args["BLOCK_M"]), H, B * N)
+            _attention_bwd_dkdv[grid](
+                Q,
+                K,
+                V,
+                Bias1,
+                Bias2,
+                M,
+                L,
+                Delta,
+                DK,
+                DV,
+                DO,
+                DBias1_head,
+                N,
+                S,
+                H,
+                HEAD_DIM=D,
+                TAG_N=TAG_N,
+                deterministic=deterministic,
+                COMPUTE_DBIAS1=needs_dbias1,
+            )
+            if needs_dbias1:
+                DBias1 = DBias1_head.sum(dim=2).view(B, N, 1, 1, S).to(Bias1.dtype)
+            if not needs_dk:
+                DK = None
+            if not needs_dv:
+                DV = None
 
-        grid = lambda args: (triton.cdiv(S, args["BLOCK_M"]), H, B * N)
-        _attention_bwd_dq[grid](
-            Q,
-            K,
-            V,
-            Bias1,
-            Bias2,
-            M,
-            Delta,
-            DQ,
-            DO,
-            N,
-            S,
-            H,
-            HEAD_DIM=D,
-            TAG_N=TAG_N,
-            deterministic=deterministic,
-        )
+        DQ: Optional[torch.Tensor] = None
+        if needs_dq:
+            DQ = torch.empty_like(Q)
+            grid = lambda args: (triton.cdiv(S, args["BLOCK_M"]), H, B * N)
+            _attention_bwd_dq[grid](
+                Q,
+                K,
+                V,
+                Bias1,
+                Bias2,
+                M,
+                L,
+                Delta,
+                DQ,
+                DO,
+                N,
+                S,
+                H,
+                HEAD_DIM=D,
+                TAG_N=TAG_N,
+                deterministic=deterministic,
+            )
 
-        grid = lambda args: (
-            triton.cdiv(S, args["BLOCK_M"]),
-            triton.cdiv(S, args["BLOCK_N"]),
-            B * H,
-        )
-        _attention_bwd_dbias2[grid](
-            Q,
-            K,
-            V,
-            Bias1,
-            Bias2,
-            M,
-            Delta,
-            DBias2,
-            DO,
-            N,
-            S,
-            H,
-            HEAD_DIM=D,
-            TAG_N=TAG_N,
-            deterministic=deterministic,
-        )
+        DBias2: Optional[torch.Tensor] = None
+        if needs_dbias2:
+            DBias2 = torch.empty_like(Bias2)
+            grid = lambda args: (
+                triton.cdiv(S, args["BLOCK_M"]),
+                triton.cdiv(S, args["BLOCK_N"]),
+                B * H,
+            )
+            _attention_bwd_dbias2[grid](
+                Q,
+                K,
+                V,
+                Bias1,
+                Bias2,
+                M,
+                L,
+                Delta,
+                DBias2,
+                DO,
+                N,
+                S,
+                H,
+                HEAD_DIM=D,
+                TAG_N=TAG_N,
+                deterministic=deterministic,
+            )
         return DQ, DK, DV, DBias1, DBias2, None
 
 
