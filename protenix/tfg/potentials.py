@@ -1301,16 +1301,22 @@ class VinaStericPotential(Potential):
     def _eval(self, coords, feats, params, need_grad: bool):
         """Compute Vina-style steric energy (and optionally gradients)."""
         idx, eq = self._get_collision_candidates(feats)
+        device = coords.device
+        dtype = torch.promote_types(coords.dtype, eq.dtype)
+
+        def empty_result():
+            energy = torch.zeros(coords.shape[:-2], device=device, dtype=dtype)
+            if need_grad:
+                return energy, torch.zeros_like(coords, dtype=dtype)
+            return energy
+
         if idx.numel() == 0:
-            return (
-                _zeros_energy_and_grad(coords) if need_grad else _zeros_energy(coords)
-            )
+            return empty_result()
         # Only compute energy/grad on active pairs:
         # - First compute distances for all candidate pairs to build an active mask
         #   (avoids allocating a huge dv/dx tensor).
         # - Then vectorize energy/grad over active pairs and scatter_add back.
         buf = float(params["buffer"])
-        device, dtype = coords.device, coords.dtype
 
         batch_shape = coords.shape[:-2]
         n_atom = int(coords.shape[-2])
@@ -1319,19 +1325,17 @@ class VinaStericPotential(Potential):
 
         # Pass 1: distance only -> active mask
         value0, _ = _distance_value_and_grad(coords_b, idx, False)  # [B, M]
-        thr = eq.to(value0.dtype) * (1.0 - buf)  # [M]
+        thr = eq * (1.0 - buf)  # [M]
         active = value0 < thr.unsqueeze(0)  # [B, M]
 
         b_idx, m_idx = active.nonzero(as_tuple=True)  # [M_active]
         if b_idx.numel() == 0:
-            return (
-                _zeros_energy_and_grad(coords) if need_grad else _zeros_energy(coords)
-            )
+            return empty_result()
 
         # Gather active pair atom indices.
         i_atom = idx[0].index_select(0, m_idx)  # [M_active]
         j_atom = idx[1].index_select(0, m_idx)  # [M_active]
-        eq_a = eq.index_select(0, m_idx).to(dtype)  # [M_active]
+        eq_a = eq.index_select(0, m_idx)  # [M_active]
 
         # Energy on active pairs.
         v = value0[b_idx, m_idx].to(dtype)  # [M_active]
