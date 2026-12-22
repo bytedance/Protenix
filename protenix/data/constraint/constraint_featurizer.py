@@ -2104,7 +2104,7 @@ class SubStructureFeaturizer(ConstraintFeaturizer):
             )
 
             # Create mask for valid bins
-            valid_bins = binned_distances > 0
+            valid_bins = binned_distances >= 0
 
             # Create indices for the full matrix
             rows = selected_tokens.repeat_interleave(len(selected_tokens))
