@@ -189,7 +189,11 @@ def one_hot(
         torch.Tensor: the one hot embedding of x from v_bins
             [..., bins]
     """
-    dgram = (x[..., None] > lower_bins) * (x[..., None] < upper_bins).float()
+    upper_mask = torch.cat(
+        (x[..., None] <= upper_bins[:-1], x[..., None] < upper_bins[-1:]),
+        dim=-1,
+    )
+    dgram = (x[..., None] > lower_bins) * upper_mask.float()
     return dgram
 
 
