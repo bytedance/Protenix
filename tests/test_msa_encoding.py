@@ -171,6 +171,32 @@ class TestMSAEncodingEquivalence(unittest.TestCase):
 class TestMSAEncodingIntegration(unittest.TestCase):
     """Test via the actual MSACore.sequences_to_array method."""
 
+    def test_inconsistent_alignment_widths(self):
+        from protenix.data.msa.msa_utils import (
+            DNA_CHAIN,
+            PROTEIN_CHAIN,
+            RNA_CHAIN,
+            MSACore,
+            RawMsa,
+        )
+
+        for chain_type in (PROTEIN_CHAIN, DNA_CHAIN, RNA_CHAIN):
+            for row in ("AC", "ACG-"):
+                with self.subTest(chain_type=chain_type, row=row):
+                    with self.assertRaisesRegex(ValueError, "MSA row 1.*aligned columns"):
+                        MSACore.sequences_to_array(["ACG", row], chain_type)
+
+        raw = RawMsa.from_a3m("ACG", PROTEIN_CHAIN, ">query\nACG\n>hit\nAC\n")
+        with self.assertRaisesRegex(ValueError, "MSA row 1.*aligned columns"):
+            raw.featurize()
+
+    def test_insertions_preserve_alignment_width(self):
+        from protenix.data.msa.msa_utils import MSACore, PROTEIN_CHAIN
+
+        msa, deletion = MSACore.sequences_to_array(["AC-G", "AcC-G"], PROTEIN_CHAIN)
+        np.testing.assert_array_equal(msa[0], msa[1])
+        np.testing.assert_array_equal(deletion[1], [0, 1, 0, 0])
+
     def test_sequences_to_array_protein(self):
         from protenix.data.msa.msa_utils import MSACore, PROTEIN_CHAIN
         seqs = ["ACDEFGHIKLMNPQRSTVWY", "ACDEFGHIKLMNPQRSTVWY"]
