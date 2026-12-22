@@ -278,68 +278,60 @@ def _planar_improper_value_and_grad(
     need_grad: bool,
     zero_tol: float = 1e-10,
 ) -> tuple[torch.Tensor, Optional[torch.Tensor]]:
-    # index: [4, M]
-    # index[0]: nb1, index[1]: nb2, index[2]: center, index[3]: nb3
-    p1 = coords.index_select(-2, index[0])  # iPoint
-    p3 = coords.index_select(-2, index[1])  # kPoint
-    p2 = coords.index_select(-2, index[2])  # jPoint (Center)
-    p4 = coords.index_select(-2, index[3])  # lPoint
-    r_ji = p1 - p2
-    r_jk = p3 - p2
-    r_jl = p4 - p2
+    # index: [4, M], in neighbor1, neighbor2, center, neighbor3 order
+    r_ji = coords.index_select(-2, index[0]) - coords.index_select(-2, index[2])
+    r_jk = coords.index_select(-2, index[1]) - coords.index_select(-2, index[2])
+    r_jl = coords.index_select(-2, index[3]) - coords.index_select(-2, index[2])
     l2_ji = torch.linalg.vecdot(r_ji, r_ji)
     l2_jk = torch.linalg.vecdot(r_jk, r_jk)
     l2_jl = torch.linalg.vecdot(r_jl, r_jl)
     dist_mask = (l2_ji > zero_tol) & (l2_jk > zero_tol) & (l2_jl > zero_tol)
-    d_ji = torch.sqrt(l2_ji).clamp_min(1e-8)
-    d_jk = torch.sqrt(l2_jk).clamp_min(1e-8)
-    d_jl = torch.sqrt(l2_jl).clamp_min(1e-8)
 
+    # Select excluded operands before square roots so their backward pass is finite.
+    d_ji = torch.sqrt(torch.where(dist_mask, l2_ji, 1.0)).clamp_min(1e-8)
+    d_jk = torch.sqrt(torch.where(dist_mask, l2_jk, 1.0)).clamp_min(1e-8)
+    d_jl = torch.sqrt(torch.where(dist_mask, l2_jl, 1.0)).clamp_min(1e-8)
     r_ji_n = r_ji / d_ji.unsqueeze(-1)
     r_jk_n = r_jk / d_jk.unsqueeze(-1)
     r_jl_n = r_jl / d_jl.unsqueeze(-1)
-    # n = -rJI x rJK
     n = torch.linalg.cross(-r_ji_n, r_jk_n, dim=-1)
     l2_n = torch.linalg.vecdot(n, n)
     mask = dist_mask & (l2_n > zero_tol)
-    n_normalized = n / torch.sqrt(l2_n).unsqueeze(-1).clamp_min(1e-8)
-    cos_y = torch.where(mask, torch.linalg.vecdot(n_normalized, r_jl_n), 0.0).clamp(
-        -1.0, 1.0
-    )
+    n_len = torch.sqrt(torch.where(mask, l2_n, 1.0)).clamp_min(1e-8)
+    n_normalized = n / n_len.unsqueeze(-1)
+    raw_cos = torch.linalg.vecdot(n_normalized, r_jl_n)
+    cos_y = torch.where(mask, raw_cos, 0.0).clamp(-1.0, 1.0)
     sin_y_sq = (1.0 - cos_y * cos_y).clamp_min(0.0)
-    sin_y = torch.sqrt(sin_y_sq).clamp_min(1e-8)
+    sin_active = sin_y_sq >= 1e-16
+    safe_sin_y_sq = torch.where(sin_active, sin_y_sq, 1.0)
+    sin_y = torch.where(sin_active, torch.sqrt(safe_sin_y_sq), 1e-8)
     energy = 1.0 - sin_y
     if not need_grad:
         return energy, None
-    cos_theta = torch.linalg.vecdot(r_ji_n, r_jk_n).clamp(-1.0, 1.0)
-    sin_theta_sq = (1.0 - cos_theta * cos_theta).clamp_min(1e-12)
-    sin_theta = torch.sqrt(sin_theta_sq).clamp_min(1e-8)
-    t1 = torch.linalg.cross(r_jl_n, r_jk_n, dim=-1)
-    t2 = torch.linalg.cross(r_ji_n, r_jl_n, dim=-1)
-    t3 = torch.linalg.cross(r_jk_n, r_ji_n, dim=-1)
-    term1 = sin_y * sin_theta
-    term2 = cos_y / (sin_y * sin_theta_sq)
 
-    tg1 = (
-        t1 / term1.unsqueeze(-1)
-        - (r_ji_n - r_jk_n * cos_theta.unsqueeze(-1)) * term2.unsqueeze(-1)
-    ) / d_ji.unsqueeze(-1)
-    tg3 = (
-        t2 / term1.unsqueeze(-1)
-        - (r_jk_n - r_ji_n * cos_theta.unsqueeze(-1)) * term2.unsqueeze(-1)
-    ) / d_jk.unsqueeze(-1)
-    tg4 = (
-        t3 / term1.unsqueeze(-1) - r_jl_n * (cos_y / sin_y).unsqueeze(-1)
-    ) / d_jl.unsqueeze(-1)
-    tg2 = -(tg1 + tg3 + tg4)
-    # dE/dY = -cos_y (where sin_y = sin(Y), cos_y = cos(Y))
-    # grad_E = (dE/dY) * grad_Y = (dE/dY) * (-tg) = -(-cos_y) * tg = cos_y * tg
-    # cos_y shape: [..., M]
-    # grad shape: [..., 4, M, 3]
-    grad = torch.stack((tg1, tg3, tg2, tg4), dim=-3) * cos_y.unsqueeze(-2).unsqueeze(-1)
-    grad = torch.where(mask.unsqueeze(-2).unsqueeze(-1), grad, 0.0)
+    # Differentiate both normalization steps and the actual capped sine.
+    d_energy_cos = torch.where(
+        mask & sin_active & (raw_cos.abs() <= 1), cos_y / sin_y, 0.0
+    )
+    n_projection = torch.where(
+        (l2_n >= 1e-16).unsqueeze(-1), raw_cos.unsqueeze(-1) * n_normalized, 0.0
+    )
+    grad_n = (r_jl_n - n_projection) / n_len.unsqueeze(-1)
+    grad_ji_n = torch.linalg.cross(grad_n, r_jk_n, dim=-1)
+    grad_jk_n = torch.linalg.cross(r_ji_n, grad_n, dim=-1)
+
+    def normalize_grad(grad, unit, distance, squared_length):
+        projection = torch.linalg.vecdot(grad, unit).unsqueeze(-1) * unit
+        projection = torch.where((squared_length >= 1e-16).unsqueeze(-1), projection, 0.0)
+        return (grad - projection) / distance.unsqueeze(-1)
+
+    grad_ji = normalize_grad(grad_ji_n, r_ji_n, d_ji, l2_ji)
+    grad_jk = normalize_grad(grad_jk_n, r_jk_n, d_jk, l2_jk)
+    grad_jl = normalize_grad(n_normalized, r_jl_n, d_jl, l2_jl)
+    grad_center = -(grad_ji + grad_jk + grad_jl)
+    grad = torch.stack((grad_ji, grad_jk, grad_center, grad_jl), dim=-3)
+    grad = grad * d_energy_cos.unsqueeze(-2).unsqueeze(-1)
     return energy, grad
-
 
 def _flat_bottom_linear(
     value: torch.Tensor,
