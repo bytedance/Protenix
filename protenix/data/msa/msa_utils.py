@@ -82,6 +82,8 @@ class MSACore:
 
         Raises:
             ValueError: If the chain type is unsupported.
+                If a sequence has a different number of aligned columns from
+                the first sequence.
         """
         char_maps = {
             PROTEIN_CHAIN: MSA_PROTEIN_SEQ_TO_ID,
@@ -109,13 +111,17 @@ class MSACore:
             mapped = lut[char_arr]
             aligned_mask = mapped >= 0
             aligned_vals = mapped[aligned_mask]
+            if len(aligned_vals) != cols:
+                raise ValueError(
+                    f"MSA row {i} has {len(aligned_vals)} aligned columns; "
+                    f"expected {cols} from the first row."
+                )
             # Deletion counts: number of insertion chars before each aligned position
             cum_inserts = np.cumsum(~aligned_mask)
             insert_before_aligned = cum_inserts[aligned_mask]
             del_counts = np.diff(insert_before_aligned, prepend=0)
-            n = min(len(aligned_vals), cols)
-            msa_arr[i, :n] = aligned_vals[:n]
-            del_arr[i, :n] = del_counts[:n]
+            msa_arr[i] = aligned_vals
+            del_arr[i] = del_counts
         return msa_arr, del_arr
 
 
