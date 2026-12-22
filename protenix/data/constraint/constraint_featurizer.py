@@ -336,9 +336,9 @@ class ConstraintFeatureGenerator:
             )
             num_binder = binder_asym_id.unique().numel()
             if num_binder == 0:
-                logger.info(f"Binder does not exist. {i},{num_binder}")
+                logger.info(f"Binder does not exist: {binder}")
             elif num_binder > 1:
-                logger.info(f"#Binders is more than 1. {i},{num_binder}")
+                logger.info(f"#Binders is more than 1 ({num_binder}): {binder}")
             else:
                 binder_token_list = atom_to_token_idx[atom_mask_binder]
 
@@ -358,7 +358,7 @@ class ConstraintFeatureGenerator:
                     pocket_token_list = atom_to_token_idx[atom_mask_pocket]
 
                     if np.size(pocket_token_list) == 0:
-                        logger.info(f"Pocket not found: {i}:{j}")
+                        logger.info(f"Pocket residue {j} not found: {pocket_res}")
                         continue
 
                     pocket_specifics.append(
