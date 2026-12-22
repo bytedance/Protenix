@@ -191,17 +191,18 @@ def _angle_value_and_grad(
     r_jk = coords.index_select(-2, index[2]) - coords.index_select(-2, index[1])
     cross = torch.linalg.cross(r_ji, r_jk, dim=-1)
     dot = torch.linalg.vecdot(r_ji, r_jk) + 1e-8
-    angle = torch.atan2(torch.linalg.vector_norm(cross, dim=-1), dot)
+    cross_norm = torch.linalg.vector_norm(cross, dim=-1)
+    angle = torch.atan2(cross_norm, dot)
 
     if not need_grad:
         return angle, None
 
-    r2_ji = torch.linalg.vecdot(r_ji, r_ji) + 1e-8
-    r2_jk = torch.linalg.vecdot(r_jk, r_jk) + 1e-8
-    rp = torch.linalg.vector_norm(cross, dim=-1) + 1e-8
-
-    grad_i = torch.linalg.cross(r_ji, cross, dim=-1) / (r2_ji * rp).unsqueeze(-1)
-    grad_k = torch.linalg.cross(cross, r_jk, dim=-1) / (r2_jk * rp).unsqueeze(-1)
+    safe_cross_norm = torch.where(cross_norm > 0, cross_norm, 1)
+    grad_norm_i = torch.linalg.cross(r_jk, cross, dim=-1) / safe_cross_norm.unsqueeze(-1)
+    grad_norm_k = torch.linalg.cross(cross, r_ji, dim=-1) / safe_cross_norm.unsqueeze(-1)
+    denom = (dot.square() + cross_norm.square()).unsqueeze(-1)
+    grad_i = (dot.unsqueeze(-1) * grad_norm_i - cross_norm.unsqueeze(-1) * r_jk) / denom
+    grad_k = (dot.unsqueeze(-1) * grad_norm_k - cross_norm.unsqueeze(-1) * r_ji) / denom
     grad_j = -grad_i - grad_k
     grad = torch.stack((grad_i, grad_j, grad_k), dim=-3)
     return angle, grad
