@@ -489,7 +489,8 @@ class TFGEngine:
             # stochasticity
             # Inject noise so the marginal at the next noise level matches the
             # chosen diffusion schedule.
-            sigma = torch.sqrt(t_hat**2 - c_tau**2)
-            x_work = x_next + sigma[..., None, None] * torch.randn_like(x_next)
+            if outer + 1 < self.cfg.outer_steps:
+                sigma = torch.sqrt(t_hat**2 - c_tau**2)
+                x_work = x_next + sigma[..., None, None] * torch.randn_like(x_next)
 
         return x_next
