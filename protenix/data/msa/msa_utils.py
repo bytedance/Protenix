@@ -105,6 +105,8 @@ class MSACore:
         del_arr = np.zeros((rows, cols), dtype=np.int32)
 
         for i, seq in enumerate(sequences):
+            # A2M insertion gaps do not represent inserted residues.
+            seq = seq.replace(".", "")
             char_arr = np.frombuffer(seq.encode("ascii"), dtype=np.uint8)
             mapped = lut[char_arr]
             aligned_mask = mapped >= 0
