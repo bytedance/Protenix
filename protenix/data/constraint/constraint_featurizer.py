@@ -247,8 +247,8 @@ class ConstraintFeatureGenerator:
                 (
                     atom_list_1.item(),
                     atom_list_2.item(),
-                    pair["max_distance"],
                     pair["min_distance"],
+                    pair["max_distance"],
                 )
             )
 
