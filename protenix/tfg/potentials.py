@@ -166,10 +166,12 @@ def _distance_value_and_grad(
             corresponds to atoms (i, j). Otherwise None.
     """
     r = coords.index_select(-2, index[0]) - coords.index_select(-2, index[1])
-    norm = torch.linalg.norm(r, dim=-1).clamp_min(1e-8)
+    raw_norm = torch.linalg.norm(r, dim=-1)
+    norm = raw_norm.clamp_min(1e-8)
     if not need_grad:
         return norm, None
     r_hat = r / norm.unsqueeze(-1)
+    r_hat = torch.where((raw_norm >= 1e-8).unsqueeze(-1), r_hat, 0)
     grad = torch.stack((r_hat, -r_hat), dim=-3)
     return norm, grad
 
