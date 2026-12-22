@@ -563,13 +563,12 @@ def calculate_chain_based_ptm(
 
     chain_iptm = torch.zeros(size=batch_shape + (N_chain,)).to(pae_prob.device)
     for aid, asym_mask in asym_id_to_asym_mask.items():
-        pairs = [
-            (i, j)
-            for i in range(N_chain)
-            for j in range(N_chain)
-            if (i == aid or j == aid) and (i != j) and chain_has_frame[i]
+        partners = [
+            other
+            for other in range(N_chain)
+            if other != aid and (chain_has_frame[aid] or chain_has_frame[other])
         ]
-        vals = [chain_pair_iptm[:, i, j] for (i, j) in pairs]
+        vals = [chain_pair_iptm[:, aid, other] for other in partners]
         if len(vals) > 0:
             chain_iptm[:, aid] = torch.stack(vals, dim=-1).mean(dim=-1)
 
