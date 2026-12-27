@@ -728,7 +728,7 @@ def calculate_chain_pair_pae(
             flat_subsub_pae = subsub_pae.view(batch_shape[0], -1)
             flat_subsub_contact_probs = subsub_contact_probs.flatten()
             
-            if not flat_subsub_mask_idxs.any():
+            if flat_subsub_mask_idxs.numel() == 0:
                 chain_pair_pae_mean[..., aid_1, aid_2] = torch.nan
                 chain_pair_pae_min[..., aid_1, aid_2] = torch.nan
             else:
