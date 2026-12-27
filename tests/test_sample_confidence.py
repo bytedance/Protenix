@@ -97,6 +97,14 @@ class TestCalculateChainPairPAE(unittest.TestCase):
         self.assertEqual(mean.shape, (N_sample, 1, 1))
         self.assertEqual(min_val.shape, (N_sample, 1, 1))
     
+    def test_first_pair_only(self):
+        pae = torch.tensor([[[2.0, 6.0], [7.0, 4.0]]])
+        result = calculate_chain_pair_pae(
+            pae, torch.tensor([0, 0]), torch.tensor([True, False])
+        )
+        self.assertEqual(result["chain_pair_pae_mean"].item(), 2.0)
+        self.assertEqual(result["chain_pair_pae_min"].item(), 2.0)
+
     def test_no_valid_tokens(self):
         """Test with no tokens having frame"""
         N_sample = 1
