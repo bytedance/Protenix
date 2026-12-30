@@ -114,7 +114,7 @@ class ESMFeaturizer:
                 res_index = (
                     centre_atom_array.res_id[entity_mask] - 1
                 )  # res_id starts with 1
-                # Get esm embeddding according to residue indices
+                # Get esm embedding according to residue indices
                 x[entity_mask] = x_esm[res_index]
             except Exception as e:
                 error_message = f"{e}:\n{traceback.format_exc()}"

@@ -318,7 +318,7 @@ class CovalentBondsWidget(widgets.VBox):
             value="", placeholder="right atom", description="right atom", disabled=False
         )
         delete_button = widgets.Button(
-            description="convalent bond",
+            description="covalent bond",
             disabled=False,
             button_style="danger",
             tooltip="Click to delete this row",

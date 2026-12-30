@@ -498,7 +498,7 @@ class Filter(object):
                     assert atom_index_to_num_clashed_chains[atom_idx] >= 0
 
                     if atom_index_to_num_clashed_chains[atom_idx] == 0:
-                        # when num_clashed_chains for some atom reach zero, substract 1 from clash_num_per_chain
+                        # when num_clashed_chains for some atom reach zero, subtract 1 from clash_num_per_chain
                         clash_num_per_chain[chain_j] -= 1
                         assert clash_num_per_chain[chain_j] >= 0
 

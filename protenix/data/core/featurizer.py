@@ -210,7 +210,7 @@ class Featurizer(object):
             a_idx, c_idx = atom_ids[ind[0][1]], atom_ids[ind[0][2]]
             frame_atom_index = [a_idx, b_idx, c_idx]
 
-            # Check if reference confomrer vaild
+            # Check if reference conformer valid
             has_frame = all([ref_mask[idx] for idx in frame_atom_index])
 
             # Colinear check
@@ -251,7 +251,7 @@ class Featurizer(object):
         or if three atoms do not exist in the chain (e.g. a sodium ion),
         then the frame is marked as invalid.
 
-        Note: frames constucted from reference conformer
+        Note: frames constructed from reference conformer
 
         Args:
             token_array (TokenArray): A list of tokens.

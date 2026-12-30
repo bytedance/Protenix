@@ -634,7 +634,7 @@ class AtomPermutation(object):
         log_dict["unpermuted_rmsd"] = aligned_rmsd.mean().item()  # [Batch]
 
         """
-        To efficiently optimize the residues parallely, group the residues
+        To efficiently optimize the residues in parallel, group the residues
         according to the number of atoms in each residue.
         """
         per_residue_N_atom = [coord.size(0) for coord in per_residue_coord_list]

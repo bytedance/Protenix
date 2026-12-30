@@ -62,7 +62,7 @@ def download_tos_url(tos_url, local_file_path):
             )
 
     except Exception as e:
-        print(f"Error occured in downloading: {e}")
+        print(f"Error occurred in downloading: {e}")
 
 
 class TooLargeComplexError(Exception):
@@ -119,7 +119,7 @@ class RequestParser(object):
 
     def download_model(self, model_name: str, checkpoint_local_path: str) -> None:
         tos_url = URL[f"{model_name}"]
-        print(f"Downloading model checkpoing from\n {tos_url}...")
+        print(f"Downloading model checkpoint from\n {tos_url}...")
         download_tos_url(tos_url, checkpoint_local_path)
 
     def get_model(self) -> str:

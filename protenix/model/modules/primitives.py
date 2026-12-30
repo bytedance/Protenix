@@ -598,7 +598,7 @@ def _local_attention(
             inplace_safe=inplace_safe,
         )
 
-    # Revert back to orignal shape and remove q_pad_length
+    # Revert back to original shape and remove q_pad_length
     # [..., n_trunks, n_queries, d] ->  [..., n_trunks * n_queries, d] ->  [..., n, d]
     out = out.reshape(*out.shape[:-3], -1, out.shape[-1])
     if q_pad_length > 0:

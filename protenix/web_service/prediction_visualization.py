@@ -281,7 +281,7 @@ def plot_best_confidence_measure(prediction_fpath: str, output_dir: str = None):
         pred_loader.full_confidence_data is None
         or len(pred_loader.full_confidence_data) < 1
     ):
-        print("no full confidence data found, skip ploting.")
+        print("no full confidence data found, skip plotting.")
         return
     data_len = len(pred_loader.full_confidence_data)
     for data_idx in range(data_len):
@@ -365,7 +365,7 @@ if __name__ == "__main__":
         type=str,
         required=False,
         default=None,
-        help="ouput dir to save plot",
+        help="output dir to save plot",
     )
     args = parser.parse_args()
     plot_best_confidence_measure(args.prediction_fpath, args.output_dir)

@@ -165,7 +165,7 @@ Data hierarchy after extraction should be as follows:
   │   ├── recentPDB_low_homology_maxtoken1536.csv # indices for recentPDB evaluation
   │   └── weightedPDB_indices_before_2021-09-30_wo_posebusters_resolution_below_9.csv.gz # indices for wwpdb training dataset
   ├── mmcif # raw mmcif data / template search database
-  ├── mmcif_bioassembly # preprocessed wwPDB structural data/ traning cache
+  ├── mmcif_bioassembly # preprocessed wwPDB structural data/ training cache
   ├── mmcif_msa_template # msa / template files for training
   ├── posebusters_bioassembly # preprocessed posebusters structural data
   ├── posebusters_mmcif # raw mmcif data

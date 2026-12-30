@@ -55,8 +55,8 @@ def detach_if(t: torch.Tensor, detach: bool):
 
 def cdist(a: torch.Tensor, b: torch.Tensor = None):
     # for tensor shape [1, 512 * 14, 3], donot_use_mm_for_euclid_dist mode costs 0.0489s,
-    # while use_mm_for_euclid_dist_if_necessary costs 0.0419s on cpu. On GPU there two costs
-    # will be neglectible. So there is no need to sacrifice accuracy for speed here.
+    # while use_mm_for_euclid_dist_if_necessary costs 0.0419s on cpu. On GPU these two costs
+    # will be negligible. So there is no need to sacrifice accuracy for speed here.
     return torch.cdist(
         a,
         b if b is not None else a,
@@ -74,7 +74,7 @@ def batch_avg_with_mask(
     """Average values with mask.
     Args:
         value: tensor of shape [BS, ...]
-        mask: tensor with same shape and type of value, 1 means valid, 0 means maksed
+        mask: tensor with same shape and type of value, 1 means valid, 0 means masked
         avg_dim: dimensions to apply average, if None, all dims excluding BS dim will be averaged
         batch_reduction: mean/sum/none, reduction operation applied on BS dim
     """

@@ -312,7 +312,7 @@ class MMCIFParser:
 
                 res_name_in_atom_array = entity_res_names.get(entity_id, {}).get(res_id)
                 if res_name_in_atom_array is None:
-                    # res_name is mssing in atom_array,
+                    # res_name is missing in atom_array,
                     # keep first altloc residue of the same res_id
                     select_mask[i] = True
                 else:
@@ -657,7 +657,7 @@ class MMCIFParser:
         Sort the chains in the given AtomArray by their entity IDs (label_entity_id).
         Some pdb entry has disordered chains, e.g. 6l4u, which will be sorted by entity_id.
 
-        if the the number of atoms in chains with same entity_id is different,
+        if the number of atoms in chains with same entity_id is different,
         the chains will be sorted by the number of atoms in each chain in descending order.
 
         Args:
@@ -1013,7 +1013,7 @@ class MMCIFParser:
         component: AtomArray,
     ) -> list[str]:
         """ "
-        handle mismatch bettween CCD and mmcif
+        handle mismatch between CCD and mmcif
         some residue has bond in non-central atom (without leaving atoms in CCD)
         and its neighbors should be removed like atom_array from mmcif.
 
@@ -1052,7 +1052,7 @@ class MMCIFParser:
                 component.atom_name[ref_neighbor_idx],
                 atom_array.atom_name[neighbor_idx],
             )
-            # remove single-bond neigbors not exist in atom_array
+            # remove single-bond neighbors not exist in atom_array
             remove_atom_names.append(
                 component.atom_name[ref_neighbor_idx][non_exist_mask].tolist()
             )
