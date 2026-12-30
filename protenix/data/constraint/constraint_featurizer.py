@@ -1484,7 +1484,7 @@ class ContactFeaturizer(ConstraintFeaturizer):
 
             valid_chain_mask = self.asymid[:, None] == self.asymid[None, :]
 
-            # skip closest squence pairs
+            # skip closest sequence pairs
             n_neighbor = 20
             valid_chain_mask_right = torch.triu(valid_chain_mask, diagonal=n_neighbor)
             valid_chain_mask_left = torch.tril(valid_chain_mask, diagonal=-n_neighbor)

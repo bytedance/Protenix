@@ -57,7 +57,7 @@ There are 5 kinds of supported sequences:
   },
 }
 ```
-* `sequence`: A string representating a protein sequence, which can only contain the 20 standard amino acid type and X (UNK) for unknown residues.
+* `sequence`: A string representing a protein sequence, which can only contain the 20 standard amino acid type and X (UNK) for unknown residues.
 * `count`: The number of copies of this protein chain (integer).
 * `id` (optional): Manually specify the chain IDs of the entity using a list of strings. The length of the list must be equal to the value of `count`, e.g. `"id": ["H", "L"]`.
 * `modifications`: An optional list of dictionaries that describe post-translational modifications.
@@ -389,7 +389,7 @@ The contents of each output file are as follows:
     - `chain_ptm` - pTM score calculated for individual chains with the shape of [N_chains], indicating the reliability of specific chain structure.
     - `chain_pair_iptm`: Pairwise interface pTM scores between chain pairs with the shape of [N_chains, N_chains], indicating the reliability of specific chain-chain interactions.
     - `chain_iptm` - Average ipTM scores for each chain with the shape of [N_chains].
-    - `chain_pair_iptm_global` - Averge `chain_iptm` between chain pairs with the shape of [N_chains, N_chains]. For interface containing a small molecule, ion, or bonded ligand chain (named `C*`), this value is equal to the `chain_iptm` value of `C*`. 
+    - `chain_pair_iptm_global` - Average `chain_iptm` between chain pairs with the shape of [N_chains, N_chains]. For interface containing a small molecule, ion, or bonded ligand chain (named `C*`), this value is equal to the `chain_iptm` value of `C*`. 
     - `chain_plddt` - pLDDT scores calculated for individual chains with the shape of [N_chains].
     - `chain_pair_plddt` - Pairwise pLDDT scores for chain pairs with the shape of [N_chains, N_chains].
     - `has_clash` - Boolean flag indicating if there are steric clashes in the predicted structure.

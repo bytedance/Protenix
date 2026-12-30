@@ -135,4 +135,4 @@ def save_permutation_error(data, error_dir: str = None, max_cases: int = 50):
         try:
             torch.save(data, fpath)
         except Exception as e:
-            print(f"Exception occurrs in save_permutation_error: {e}")
+            print(f"Exception occurred in save_permutation_error: {e}")

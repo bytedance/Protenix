@@ -133,7 +133,7 @@ model_configs = {
     "enable_tf32": False,
     "find_unused_parameters": False,
     "dtype": "bf16",  # default training dtype: bf16
-    "loss_metrics_sparse_enable": True,  # the swicth for both sparse lddt metrics and sparse bond/smooth lddt loss
+    "loss_metrics_sparse_enable": True,  # the switch for both sparse lddt metrics and sparse bond/smooth lddt loss
     "skip_amp": {
         "sample_diffusion": True,
         # If confidence_head (below) set to True and triangle_attention set to cuequivariance,

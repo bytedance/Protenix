@@ -122,7 +122,7 @@ def get_spatial_crop_index(
     interface_minimal_distance: int = 15,
 ) -> torch.Tensor:
     """
-    Crop sequences continuesly across chains.
+    Crop sequences continuously across chains.
     Args:
         tokens:   [all_token_length,], all tokens within an assembly
         chain_id: [all_token_length,], all tokens' chain ID within an assembly
@@ -217,7 +217,7 @@ def get_continues_crop_index(
     remove_metal: Optional[bool] = False,
 ) -> torch.Tensor:
     """
-    Crop sequences continuesly across chains. Reference: AF-multimer Algorithm 1.
+    Crop sequences continuously across chains. Reference: AF-multimer Algorithm 1.
     Args:
         tokens:    [all_token_length,], flatten tokens
         chain_id:  [all_token_length,], all tokens' chain ID within an assembly

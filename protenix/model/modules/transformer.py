@@ -50,7 +50,7 @@ class AttentionPairBias(nn.Module):
         c_z (int, optional): hidden dim [for pair embedding]. Defaults to 128.
         biasinit (float, optional): biasinit for BiasInitLinear. Defaults to -2.0.
         cross_attention_mode (bool, optional): If cross_attention_model = True, the adaptive layernorm will be applied
-            to query and key/value seperately. Defaults to False.
+            to query and key/value separately. Defaults to False.
     """
 
     def __init__(
@@ -787,7 +787,7 @@ class AtomAttentionEncoder(nn.Module):
             )
             p_lm += self.linear_no_bias_v(
                 v_lm.to(dtype=p_lm.dtype)
-            )  # not multipling v_lm
+            )  # not multiplying v_lm
         else:
             p_lm = (
                 p_lm
@@ -798,7 +798,7 @@ class AtomAttentionEncoder(nn.Module):
             )
             p_lm = p_lm + self.linear_no_bias_v(
                 v_lm.to(dtype=p_lm.dtype)
-            )  # not multipling v_lm
+            )  # not multiplying v_lm
 
         # Line7: Initialise the atom single representation as the single conditioning
         # q_l = c_l.clone()
@@ -1025,7 +1025,7 @@ class AtomAttentionDecoder(nn.Module):
             torch.Tensor: the updated noisy coordinates
                 [..., N_atom, 3]
         """
-        # Broadcast per-token activiations to per-atom activations and add the skip connection
+        # Broadcast per-token activations to per-atom activations and add the skip connection
         q = (
             broadcast_token_to_atom(
                 x_token=self.linear_no_bias_a(a),  # [..., N_token, c_atom]

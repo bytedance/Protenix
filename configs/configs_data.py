@@ -38,7 +38,7 @@ default_test_configs = {
     "shuffle_sym_ids": GlobalConfigValue("test_shuffle_sym_ids"),
     "constraint": {
         "enable": False,
-        "fix_seed": False,  # True means use use the same contact in each evaluation.
+        "fix_seed": False,  # True means use the same contact in each evaluation.
     },
 }
 

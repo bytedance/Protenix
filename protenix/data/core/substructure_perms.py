@@ -68,7 +68,7 @@ def augment_atom_maps_with_conjugate_terminal_groups(
 
     Returns
     --------------
-    augmented_maps: Tuple(Tuples) , original_maps augmented by muliplying the permutations induced by terminal_group_tuples.
+    augmented_maps: Tuple(Tuples) , original_maps augmented by multiplying the permutations induced by terminal_group_tuples.
     """
 
     def _terminal_atom_cluster_from_pairs(edges):
